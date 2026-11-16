@@ -154,6 +154,28 @@ const cmds = {
           log.push(`~ retyped  ${cr.id} "${f.name}": yes/no -> ${cr.options.map(o => o.value).join(' / ')}`);
           f = { ...f, type }; q.run('UPDATE fields SET type = ? WHERE id = ?', type, f.id);
         }
+        if (f.type === 'single' && type === 'multi' && cr.previous_type === 'single_choice') {
+          // single choice becomes multiple choice: an earlier answer becomes a one-item list
+          for (const a of q.all('SELECT a.id, a.values_json FROM annotations a JOIN papers p ON p.id = a.paper_id WHERE p.campaign_id = ?', c.id)) {
+            const vals = JSON.parse(a.values_json || '{}'); const v = vals[f.id]; if (typeof v !== 'string' || !v) continue;
+            vals[f.id] = [v]; q.run('UPDATE annotations SET values_json = ? WHERE id = ?', JSON.stringify(vals), a.id); migrated++;
+          }
+          log.push(`~ retyped  ${cr.id} "${f.name}": single choice -> multiple choice`);
+          f = { ...f, type }; q.run('UPDATE fields SET type = ? WHERE id = ?', type, f.id);
+        }
+        if (f.type === 'number' && choice && cr.previous_type === 'number') {
+          // a number becomes bands: an earlier number goes to the option whose range [min, max] holds it (max null = no upper bound)
+          const bands = cr.options.filter(o => Array.isArray(o.range)); const outside = [];
+          for (const a of q.all('SELECT a.id, a.values_json FROM annotations a JOIN papers p ON p.id = a.paper_id WHERE p.campaign_id = ?', c.id)) {
+            const vals = JSON.parse(a.values_json || '{}'); const v = vals[f.id]; if (v === undefined || v === null || v === '') continue;
+            const n = Number(v); const hit = Number.isFinite(n) ? bands.find(o => n >= o.range[0] && (o.range[1] === null || n <= o.range[1])) : null;
+            if (hit) vals[f.id] = type === 'multi' ? [hit.value] : hit.value; else { outside.push(v); delete vals[f.id]; }
+            q.run('UPDATE annotations SET values_json = ? WHERE id = ?', JSON.stringify(vals), a.id); migrated++;
+          }
+          log.push(`~ retyped  ${cr.id} "${f.name}": number -> ${bands.map(o => `"${o.value}"`).join(', ')}`);
+          if (outside.length) log.push(`! cleared  ${cr.id} ${outside.length} answer${outside.length === 1 ? '' : 's'} outside every band: ${outside.join(', ')}`);
+          f = { ...f, type }; q.run('UPDATE fields SET type = ? WHERE id = ?', type, f.id);
+        }
         if (f.type !== type) { log.push(`! skipped  ${cr.id} ${cr.name}: type is ${f.type} in the campaign, ${type} in the file (delete it first to replace it)`); q.run('UPDATE fields SET position = ? WHERE id = ?', pos++, f.id); continue; }
         if (f.name !== cr.name) log.push(`~ renamed  ${cr.id} "${f.name}" -> "${cr.name}"`);
         // old option label -> new label(s); a split maps one old label to several new ones

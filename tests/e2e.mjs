@@ -278,15 +278,18 @@ console.log('ALL PASSED');
   console.log('RESULTS PASSED');
 }
 
-// ---- comments on criteria; cli fields sync (renames across a letter shift, option renames, yes/no to choice) ----
+// ---- comments on criteria; cli fields sync (renames across a letter shift, option renames, yes/no to choice, single to multiple, number to bands, option moved within a question) ----
 {
   const c6 = (await call('b', '/campaigns', { method: 'POST', body: { name: 'Sync me' } })).campaign;
   const fA = (await call('b', `/campaigns/${c6.id}/fields`, { method: 'POST', body: { name: 'G1. Judge used', type: 'boolean', group_name: 'G : Ext' } })).field;
   const fB = (await call('b', `/campaigns/${c6.id}/fields`, { method: 'POST', body: { name: 'F4. Vulnerable', type: 'multi', options: ['Mineurs', 'Aucun spécifié'], group_name: 'F : Ctx' } })).field;
+  const fC = (await call('b', `/campaigns/${c6.id}/fields`, { method: 'POST', body: { name: 'F3. Discipline', type: 'single', options: ['Maths', 'Sciences', 'Autre'], group_name: 'F : Ctx' } })).field;
+  const fD = (await call('b', `/campaigns/${c6.id}/fields`, { method: 'POST', body: { name: 'F6. N items', type: 'number', group_name: 'F : Ctx' } })).field;
+  const fE = (await call('b', `/campaigns/${c6.id}/fields`, { method: 'POST', body: { name: 'Task', type: 'multi', options: ['Scoring', 'Analyse qualitative', 'Classification'], group_name: 'C : Task' } })).field;
   const fd = new FormData(); fd.append('title', 'S1'); fd.append('pdf', new Blob([pdfBytes], { type: 'application/pdf' }), 'p.pdf');
   const p6 = (await call('b', `/campaigns/${c6.id}/papers`, { method: 'POST', form: fd })).paper;
   const long = 'x'.repeat(3000);
-  await call('b', `/campaigns/${c6.id}/papers/${p6.id}/annotation`, { method: 'PUT', body: { values: { [fA.id]: true, [fB.id]: ['Aucun spécifié'], [`${fB.id}:note`]: long }, status: 'submitted' } });
+  await call('b', `/campaigns/${c6.id}/papers/${p6.id}/annotation`, { method: 'PUT', body: { values: { [fA.id]: true, [fB.id]: ['Aucun spécifié'], [`${fB.id}:note`]: long, [fC.id]: 'Autre', [`${fC.id}:other`]: 'Musique', [fD.id]: 116, [fE.id]: ['Analyse qualitative'] }, status: 'submitted' } });
   const saved = (await call('b', `/campaigns/${c6.id}/papers/${p6.id}`)).my_annotation.values;
   ok(saved[`${fB.id}:note`].length === 2000, 'comments are kept and capped at 2000 characters');
   const XLSX = (await import('../server/node_modules/xlsx/xlsx.mjs'));
@@ -296,18 +299,25 @@ console.log('ALL PASSED');
   const fsm = await import('node:fs'); const path = await import('node:path'); const { spawnSync } = await import('node:child_process');
   const cb = { general_rules: ['Rule one.'], groups: [
     { id: 'B', name: 'B : Ext', description: 'Ext group', criteria: [{ id: 'B1', name: 'B1. Judge used', previous_names: ['G1. Judge used'], type: 'single_choice', previous_type: 'yes_no', description: 'd', options: [{ value: 'Oui', from_bool: true, description: 'y' }, { value: 'Non', from_bool: false, description: 'n' }, { value: 'Pas de juge', description: 'none' }] }] },
-    { id: 'G', name: 'G : Ctx', criteria: [{ id: 'G4', name: 'G4. Vulnerable', previous_names: ['F4. Vulnerable'], type: 'multiple_choice', description: 'd', options: [{ value: 'Mineurs', description: 'm' }, { value: 'Aucun spécifié par les auteurs', previous_value: 'Aucun spécifié', description: 'a' }] }] }] };
+    { id: 'C', name: 'C : Task', criteria: [{ id: 'C2', name: 'Task', type: 'multiple_choice', description: 'd', options: [{ value: 'Scoring' }, { value: 'Classification' }], removed_options: [{ value: 'Analyse qualitative', moved_to: { criterion: 'Task', value: 'Classification' } }] }] },
+    { id: 'G', name: 'G : Ctx', criteria: [{ id: 'G3', name: 'G3. Discipline', previous_names: ['F3. Discipline'], type: 'multiple_choice', previous_type: 'single_choice', description: 'd', options: [{ value: 'Maths' }, { value: 'Sciences' }, { value: 'Autre', allows_text: true }] },
+      { id: 'G4', name: 'G4. Vulnerable', previous_names: ['F4. Vulnerable'], type: 'multiple_choice', description: 'd', options: [{ value: 'Mineurs', description: 'm' }, { value: 'Aucun spécifié par les auteurs', previous_value: 'Aucun spécifié', description: 'a' }] },
+      { id: 'G6b', name: 'G6. N items', previous_names: ['F6. N items'], type: 'single_choice', previous_type: 'number', description: 'd', options: [{ value: 'Aucune', range: [0, 0] }, { value: '1 à 99', range: [1, 99] }, { value: '100 ou plus', range: [100, null] }, { value: 'Non précisé' }] }] }] };
   const file = path.join(process.env.CONCORD_DATA_DIR, 'cb.json'); fsm.writeFileSync(file, JSON.stringify(cb));
   const run = (...a) => spawnSync(process.execPath, ['--no-warnings', 'cli.js', ...a], { cwd: new URL('../server/', import.meta.url).pathname, env: { ...process.env, DATA_DIR: process.env.CONCORD_DATA_DIR }, encoding: 'utf8' });
   const dry = run('fields', 'sync', String(c6.id), file, '--dry-run');
-  ok(/DRY RUN/.test(dry.stdout) && /Would migrate 2 answers/.test(dry.stdout), `dry run reports the migration (${dry.stdout.trim().split('\n').pop()})`);
+  ok(/DRY RUN/.test(dry.stdout) && /Would migrate 5 answers/.test(dry.stdout), `dry run reports the migration (${dry.stdout.trim().split('\n').pop()})`);
   ok((await call('b', `/campaigns/${c6.id}`)).fields[0].name === 'G1. Judge used', 'dry run writes nothing');
   const real = run('fields', 'sync', String(c6.id), file);
   ok(real.status === 0 && !/^!/m.test(real.stdout), 'sync applies without warnings');
   const after = await call('b', `/campaigns/${c6.id}`);
-  ok(after.fields.map(f => f.name).join('|') === 'B1. Judge used|G4. Vulnerable' && after.fields[0].type === 'single', 'criteria renamed across the letter shift and retyped');
+  ok(after.fields.map(f => f.name).join('|') === 'B1. Judge used|Task|G3. Discipline|G4. Vulnerable|G6. N items' && after.fields[0].type === 'single', 'criteria renamed across the letter shift and retyped');
+  ok(after.fields[2].type === 'multi' && after.fields[4].type === 'single' && JSON.stringify(after.fields[4].options) === '["Aucune","1 à 99","100 ou plus","Non précisé"]', 'single choice became multiple choice, number became bands');
   const v = (await call('b', `/campaigns/${c6.id}/papers/${p6.id}`)).my_annotation.values;
   ok(v[fA.id] === 'Oui' && v[fB.id][0] === 'Aucun spécifié par les auteurs' && v[`${fB.id}:note`].length === 2000, 'answers migrated, comment kept');
+  ok(JSON.stringify(v[fC.id]) === '["Autre"]' && v[`${fC.id}:other`] === 'Musique', 'a single answer becomes a one-item list and keeps its text');
+  ok(v[fD.id] === '100 ou plus', 'a number goes to the band that holds it');
+  ok(JSON.stringify(v[fE.id]) === '["Classification"]', 'a removed option moves to another option of the same question');
   ok(after.campaign.guidelines === '1. Rule one.' && after.campaign.group_help['B : Ext'] === 'Ext group', 'guidelines and section descriptions set');
   ok(/Migrated 0 answers/.test(run('fields', 'sync', String(c6.id), file).stdout), 'a second sync changes nothing');
   console.log('SYNC PASSED');

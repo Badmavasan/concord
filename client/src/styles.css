@@ -223,7 +223,7 @@ tr.selected td { background: var(--mark-soft); }
 tr.section td { background: var(--surface-2); font-weight: 600; font-family: var(--serif); font-size: 15.5px; padding: 8px 14px; }
 .opt.with-help { align-items: flex-start; padding: 6px 0; }
 .opt.with-help input { margin-top: 4px; }
-.opt-help { display: block; color: var(--muted); font-size: 13px; line-height: 1.4; margin-top: 1px; }
+.opt-help { display: block; color: var(--muted); font-size: 13px; line-height: 1.4; margin-top: 1px; white-space: pre-line; }
 
 /* the reader owns its own scrolling; keep the document itself fixed */
 body:has(.reader) { overflow: hidden; }
