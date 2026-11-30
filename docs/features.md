@@ -27,7 +27,7 @@
 - Bulk PDF attachment by drag and drop, matched by citation key then by title; command-line equivalent for whole folders and for BibTeX `file` fields from Zotero or JabRef.
 - PDFs verified by magic bytes, stored under server-generated names, served only to campaign members.
 - Editing of every field and PDF replacement after creation.
-- Filters: all, mine, unassigned, missing PDF. Bulk selection for assignment.
+- Filters: all, mine, unassigned (for everyone), missing PDF (owner). Bulk selection for assignment.
 
 ## Team and accounts
 
@@ -38,7 +38,8 @@
 
 ## Assignment and annotation
 
-- One or several annotators per paper; single-row or bulk assignment with add or replace modes.
+- One or several annotators per paper; single-row or bulk assignment with add or replace modes (owner only).
+- Self-assignment: any member can add themselves to a paper with *Assign me*, from the Papers list or the reader, and leave it with *Unassign me* until they have recorded an answer, a text, a ticked box or a comment on it. Leaving a paper whose remaining annotators are all done moves it to *Reviewed*. Nobody but the owner can assign or remove someone else.
 - Reader with the PDF pinned beside a scrolling form; a draggable divider sets how much room the form gets (arrow keys on the handle, double-click to reset) and the choice is remembered per browser.
 - Answers are saved to the database automatically as they are given (and flushed when the page is left), so nothing is lost by navigating away. *Mark as done* is the explicit validation step: required criteria and option values are checked, the annotation counts in statistics, and the paper advances on the board. A done annotation is shown read-only with *Edit answers*, *Save changes* and *Cancel*.
 - Owner view of all annotators' answers on a paper.

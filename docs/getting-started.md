@@ -36,6 +36,8 @@ Without SMTP configured, the invitation link is shown to you to pass on by hand.
 
 On each paper row, *Assign* opens the list of members; tick as many as you like. To assign many papers at once, tick their checkboxes and use *Assign annotators*, choosing whether to add to or replace the current assignees. Two or more annotators on the same paper is what makes agreement statistics possible.
 
+Annotators can also pick up papers themselves: *Assign me* on a paper row or in the reader adds them, and only them, as an annotator, and *Unassign me* takes them off again as long as they have not started annotating it. Only the owner can assign or remove other people. The *Unassigned* filter shows papers nobody has taken yet.
+
 Annotators see what is theirs under the *Mine* filter and on *Your reviews* as "n waiting for you".
 
 ## 7. Annotate

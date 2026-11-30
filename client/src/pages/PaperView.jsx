@@ -24,6 +24,7 @@ export default function PaperView() {
   const [values, setValues] = useState({});
   const [fieldErrors, setFieldErrors] = useState({});
   const [msg, setMsg] = useState(null);
+  const [assignErr, setAssignErr] = useState('');
   const [modal, setModal] = useState(null);
   const [showOthers, setShowOthers] = useState(false);
   const [confirm, setConfirm] = useState(null); // null | { unanswered: [...] } | { errors: [...] } shown before/after Mark as done
@@ -100,6 +101,8 @@ export default function PaperView() {
     if (unanswered.length && !force) return setConfirm({ unanswered });
     setConfirm(null); save('submitted').then(r => { if (Array.isArray(r) && r.length) setConfirm({ errors: r }); });
   };
+  const assignMe = async (method = 'POST') => { setAssignErr(''); try { const d = await api(`${base}/papers/${paperId}/assign-me`, { method }); clearTimeout(saveTimer.current); setData(x => ({ ...x, paper: d.paper, ...(method === 'DELETE' ? { my_annotation: null } : {}) })); } catch (e) { setAssignErr(e.message); } };
+  const localAnswers = Object.values(values).some(x => !(x === null || x === undefined || x === '' || (Array.isArray(x) && x.length === 0)));
   const goTo = id => { setConfirm(null); setTimeout(() => document.getElementById('q-' + id)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50); };
   const cancelEdit = () => { setValues(my_annotation?.values || {}); setDirty(false); setEditing(false); setMsg(null); setFieldErrors({}); };
   const setVal = (fid, v) => { setValues(vs => ({ ...vs, [fid]: v })); setDirty(true); };
@@ -122,12 +125,15 @@ export default function PaperView() {
             <div className="row" style={{ marginTop: 12 }}>
               <Assignees paper={paper} />
               {owner && <button className="btn quiet sm" onClick={() => setModal('assign')}>Assign</button>}
+              {!paper.assigned_to_me && <button className={'btn sm' + (owner ? ' quiet' : ' mark')} onClick={() => assignMe()}>Assign me</button>}
+              {paper.can_unassign_me && !dirty && !localAnswers && <button className="btn quiet sm" onClick={() => assignMe('DELETE')} title="Possible until you start annotating">Unassign me</button>}
+              {assignErr && <span className="error small">{assignErr}</span>}
               {owner && <button className="btn quiet sm" onClick={() => setModal('edit')}>Edit</button>}
               {owner && paper.has_pdf && <button className="btn quiet sm" onClick={() => setModal('pdf')}>Replace PDF</button>}
             </div>
           </div>
           <hr className="rule" style={{ margin: '16px 0 4px' }} />
-          {!canAnnotate ? <div className="muted" style={{ padding: '12px 0' }}>You're not assigned to this paper, so there is nothing to answer.</div>
+          {!canAnnotate ? <div className="muted" style={{ padding: '12px 0' }}>You're not assigned to this paper. Use <em>Assign me</em> above to annotate it.</div>
             : !paper.has_pdf ? <div className="note red" style={{ marginTop: 12 }}>Answers are locked until the PDF is attached.</div>
             : camp.fields.length === 0 ? <div className="muted" style={{ padding: '12px 0' }}>No criteria have been defined for this campaign yet.</div>
             : (

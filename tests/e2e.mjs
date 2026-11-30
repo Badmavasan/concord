@@ -158,6 +158,36 @@ console.log('ALL PASSED');
   const ed = await call('a', `/campaigns/${cid}/papers/${dp.id}`, { method: 'PATCH', body: { title: 'Edited title', year: '2023' } });
   ok(ed.paper.title === 'Edited title' && ed.paper.year === '2023' && ed.paper.has_pdf, 'owner edited paper metadata, PDF kept');
   err = await call('b', `/campaigns/${cid}/papers/${dp.id}`, { method: 'PATCH', body: { title: 'x' } }).catch(e => e.message); ok(/403/.test(err), 'member cannot edit paper');
+  // Self-assignment: a member can add themselves, never someone else
+  err = await call('b', `/campaigns/${cid}/papers/${dp.id}/assignees`, { method: 'PUT', body: { user_ids: [1] } }).catch(e => e.message); ok(/403/.test(err), 'member cannot assign someone else');
+  err = await call('b', `/campaigns/${cid}/papers/bulk-assign`, { method: 'POST', body: { paper_ids: [dp.id], user_ids: [1, 2] } }).catch(e => e.message); ok(/403/.test(err), 'member cannot bulk-assign');
+  err = await call('b', `/campaigns/${cid}/papers/${dp.id}/annotation`, { method: 'PUT', body: { values: {}, status: 'draft' } }).catch(e => e.message); ok(/not assigned/.test(err), 'unassigned member cannot annotate');
+  const me = await call('b', `/campaigns/${cid}/papers/${dp.id}/assign-me`, { method: 'POST', body: { user_id: 1 } });
+  ok(me.paper.assigned_to_me && me.paper.assignees.length === 1 && me.paper.assignees[0].email === 'bob@x.com' && me.paper.my_status === 'pending', 'member assigned themselves only, whatever the body says');
+  const again = await call('b', `/campaigns/${cid}/papers/${dp.id}/assign-me`, { method: 'POST' });
+  ok(again.paper.assignees.length === 1, 'assigning yourself twice changes nothing');
+  await call('b', `/campaigns/${cid}/papers/${dp.id}/annotation`, { method: 'PUT', body: { values: {}, status: 'draft' } }); ok(true, 'self-assigned member can annotate');
+  err = await call('b', `/campaigns/${cid}/papers/999999/assign-me`, { method: 'POST' }).catch(e => e.message); ok(/404/.test(err), 'self-assign on an unknown paper is 404');
+  err = await call('z', `/campaigns/${cid}/papers/${dp.id}/assign-me`, { method: 'POST' }).catch(e => e.message); ok(/401/.test(err), 'self-assign needs a session');
+  // Self-removal until annotating has started
+  ok((await call('b', `/campaigns/${cid}/papers/${dp.id}`)).paper.can_unassign_me === true, 'an empty draft still allows unassigning');
+  const un = await call('b', `/campaigns/${cid}/papers/${dp.id}/assign-me`, { method: 'DELETE' });
+  ok(!un.paper.assigned_to_me && un.paper.assignees.length === 0 && !un.paper.annotations.some(a => a.user_id === 2), 'member unassigned themselves, empty draft dropped');
+  await call('b', `/campaigns/${cid}/papers/${dp.id}/assign-me`, { method: 'POST' });
+  const st1 = await call('b', `/campaigns/${cid}/papers/${dp.id}/annotation`, { method: 'PUT', body: { values: { [F['Notes']]: 'started' }, status: 'draft' } });
+  ok(st1.paper.can_unassign_me === false, 'an answer ends the right to unassign');
+  err = await call('b', `/campaigns/${cid}/papers/${dp.id}/assign-me`, { method: 'DELETE' }).catch(e => e.message);
+  ok(/409/.test(err) && (await call('b', `/campaigns/${cid}/papers/${dp.id}`)).paper.assigned_to_me, 'unassign refused once started, still assigned');
+  // Leaving a paper whose other annotators are all done moves it to Reviewed
+  let mf2 = new FormData(); mf2.append('title', 'Self-removal paper'); mf2.append('pdf', new Blob([pdfBytes], { type: 'application/pdf' }), 'p.pdf');
+  const sp = (await call('a', `/campaigns/${cid}/papers`, { method: 'POST', form: mf2 })).paper;
+  await call('a', `/campaigns/${cid}/papers/${sp.id}/assignees`, { method: 'PUT', body: { user_ids: [1] } });
+  await call('b', `/campaigns/${cid}/papers/${sp.id}/assign-me`, { method: 'POST' });
+  const subA = await call('a', `/campaigns/${cid}/papers/${sp.id}/annotation`, { method: 'PUT', body: { values: A[0], status: 'submitted' } });
+  ok(subA.paper.stage_id !== stages.find(s => s.name === 'Reviewed').id, 'one of two done: not Reviewed yet');
+  const un2 = await call('b', `/campaigns/${cid}/papers/${sp.id}/assign-me`, { method: 'DELETE' });
+  ok(un2.paper.stage_id === stages.find(s => s.name === 'Reviewed').id && un2.paper.assignees.length === 1, 'after the other annotator leaves, everyone left is done: moved to Reviewed');
+  err = await call('b', `/campaigns/${cid}/papers/${sp.id}/annotation`, { method: 'PUT', body: { values: {}, status: 'draft' } }).catch(e => e.message); ok(/not assigned/.test(err), 'unassigned member can no longer annotate');
   // transfer ownership alice -> bob
   err = await call('b', `/campaigns/${cid}/transfer`, { method: 'POST', body: { user_id: 2 } }).catch(e => e.message); ok(/403/.test(err), 'member cannot transfer');
   err = await call('a', `/campaigns/${cid}/transfer`, { method: 'POST', body: { user_id: 999 } }).catch(e => e.message); ok(/not a member/.test(err), 'transfer rejects non-member');

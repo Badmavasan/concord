@@ -64,6 +64,8 @@ All routes are under `/api`, speak JSON, and use the session cookie set at sign-
 | POST | `/campaigns/:id/papers/:pid/pdf` | owner: multipart `pdf` |
 | GET | `/campaigns/:id/papers/:pid/pdf` | member: the file |
 | PUT | `/campaigns/:id/papers/:pid/assignees` | owner: `{ user_ids }` |
+| POST | `/campaigns/:id/papers/:pid/assign-me` | member: adds the caller, and only the caller, to the paper's annotators (no body) |
+| DELETE | `/campaigns/:id/papers/:pid/assign-me` | member: removes the caller; 409 once they have started annotating (an empty draft is dropped) |
 | POST | `/campaigns/:id/papers/:pid/move` | member: `{ stage_id, position }` |
 | PUT | `/campaigns/:id/papers/:pid/annotation` | assignee or owner: `{ values, status: "draft" \| "submitted" }` |
 

@@ -34,10 +34,28 @@ const safeName = n => String(n || 'paper.pdf').replace(/[^\w.\- ()]/g, '_').slic
 function firstStage(cid) { return q.get('SELECT id FROM stages WHERE campaign_id = ? ORDER BY position LIMIT 1', cid)?.id ?? null; }
 function nextPos(stageId) { return q.get('SELECT COALESCE(MAX(position), -1) + 1 AS p FROM papers WHERE stage_id IS ?', stageId).p; }
 
+// An annotation counts as started once it holds an answer, a text, a ticked box or a comment.
+function hasAnswers(json) {
+  let v; try { v = JSON.parse(json || '{}'); } catch { return true; }
+  return Object.values(v).some(x => !(x === null || x === undefined || x === '' || (Array.isArray(x) && x.length === 0)));
+}
+
+// Move a paper to "Reviewed" once every assignee has marked it as done, if it is still in an earlier stage.
+function advanceIfAllDone(p) {
+  const assignees = q.all('SELECT user_id FROM paper_assignments WHERE paper_id = ?', p.id).map(a => a.user_id);
+  const submitted = new Set(q.all("SELECT user_id FROM annotations WHERE paper_id = ? AND status = 'submitted'", p.id).map(a => a.user_id));
+  if (!assignees.length || !assignees.every(u => submitted.has(u))) return;
+  const stages = q.all('SELECT * FROM stages WHERE campaign_id = ? ORDER BY position', p.campaign_id);
+  const cur = stages.findIndex(s => s.id === p.stage_id), target = stages.find(s => /reviewed/i.test(s.name));
+  if (target && cur >= 0 && cur < stages.indexOf(target)) q.run('UPDATE papers SET stage_id = ?, position = ? WHERE id = ?', target.id, nextPos(target.id), p.id);
+}
+
 function decorate(p, userId) {
   const assignees = q.all('SELECT u.id, u.name, u.email FROM paper_assignments a JOIN users u ON u.id = a.user_id WHERE a.paper_id = ? ORDER BY u.name', p.id);
   const annotations = q.all('SELECT user_id, status, updated_at FROM annotations WHERE paper_id = ?', p.id);
   const mine = annotations.find(a => a.user_id === userId);
+  const assignedToMe = assignees.some(a => a.id === userId);
+  const started = !!mine && (mine.status === 'submitted' || hasAnswers(q.get('SELECT values_json FROM annotations WHERE paper_id = ? AND user_id = ?', p.id, userId)?.values_json));
   return {
     ...p,
     has_pdf: !!p.pdf_path,
@@ -45,7 +63,8 @@ function decorate(p, userId) {
     annotations,
     submitted_count: annotations.filter(a => a.status === 'submitted').length,
     my_status: mine?.status || (assignees.some(a => a.id === userId) ? 'pending' : null),
-    assigned_to_me: assignees.some(a => a.id === userId),
+    assigned_to_me: assignedToMe,
+    can_unassign_me: assignedToMe && !started,
   };
 }
 
@@ -151,6 +170,30 @@ r.put('/:paperId/assignees', requireMember, requireOwner, (req, res) => {
   res.json({ paper: decorate(q.get('SELECT * FROM papers WHERE id = ?', p.id), req.user.id) });
 });
 
+// Self-assignment: any member can add themselves to a paper, and only themselves. Assigning others stays owner-only.
+r.post('/:paperId/assign-me', requireMember, (req, res) => {
+  const p = q.get('SELECT * FROM papers WHERE id = ? AND campaign_id = ?', req.params.paperId, req.campaign.id);
+  if (!p) return res.status(404).json({ error: 'Paper not found' });
+  q.run('INSERT OR IGNORE INTO paper_assignments (paper_id, user_id) VALUES (?, ?)', p.id, req.user.id);
+  res.json({ paper: decorate(p, req.user.id) });
+});
+
+// Self-removal, allowed until you have started annotating (an empty draft does not count and is dropped).
+r.delete('/:paperId/assign-me', requireMember, (req, res) => {
+  const p = q.get('SELECT * FROM papers WHERE id = ? AND campaign_id = ?', req.params.paperId, req.campaign.id);
+  if (!p) return res.status(404).json({ error: 'Paper not found' });
+  const mine = q.get('SELECT status, values_json FROM annotations WHERE paper_id = ? AND user_id = ?', p.id, req.user.id);
+  if (mine && (mine.status === 'submitted' || hasAnswers(mine.values_json))) return res.status(409).json({ error: 'You have already started annotating this paper. Ask the campaign owner to remove you.' });
+  db.prepare('BEGIN').run();
+  try {
+    if (mine) q.run('DELETE FROM annotations WHERE paper_id = ? AND user_id = ?', p.id, req.user.id);
+    q.run('DELETE FROM paper_assignments WHERE paper_id = ? AND user_id = ?', p.id, req.user.id);
+    advanceIfAllDone(p);
+    db.prepare('COMMIT').run();
+  } catch (e) { db.prepare('ROLLBACK').run(); throw e; }
+  res.json({ paper: decorate(q.get('SELECT * FROM papers WHERE id = ?', p.id), req.user.id) });
+});
+
 // Bulk assign: { paper_ids, user_ids, mode: 'add'|'replace' }
 r.post('/bulk-assign', requireMember, requireOwner, (req, res) => {
   const { paper_ids = [], user_ids = [], mode = 'add' } = req.body;
@@ -239,16 +282,11 @@ r.put('/:paperId/annotation', requireMember, (req, res) => {
   q.run(`INSERT INTO annotations (paper_id, user_id, values_json, status, updated_at) VALUES (?, ?, ?, ?, datetime('now'))
     ON CONFLICT(paper_id, user_id) DO UPDATE SET values_json = excluded.values_json, status = excluded.status, updated_at = datetime('now')`,
     p.id, req.user.id, JSON.stringify(values), status);
-  // Auto-advance stage: when every assignee has submitted, move to "Reviewed" if it exists and the paper is still in the first two stages.
-  const assignees = q.all('SELECT user_id FROM paper_assignments WHERE paper_id = ?', p.id).map(a => a.user_id);
-  const submitted = q.all("SELECT user_id FROM annotations WHERE paper_id = ? AND status = 'submitted'", p.id).map(a => a.user_id);
-  const stages = q.all('SELECT * FROM stages WHERE campaign_id = ? ORDER BY position', req.campaign.id);
-  const curIdx = stages.findIndex(s => s.id === p.stage_id);
-  if (status === 'submitted' && assignees.length && assignees.every(u => submitted.includes(u))) {
-    const target = stages.find(s => /reviewed/i.test(s.name));
-    if (target && curIdx >= 0 && curIdx < stages.indexOf(target)) q.run('UPDATE papers SET stage_id = ?, position = ? WHERE id = ?', target.id, nextPos(target.id), p.id);
-  } else if (status !== 'submitted' && curIdx === 0 && stages[1] && /progress/i.test(stages[1].name)) {
-    q.run('UPDATE papers SET stage_id = ?, position = ? WHERE id = ?', stages[1].id, nextPos(stages[1].id), p.id);
+  // Auto-advance stage: all assignees done -> "Reviewed"; a first draft moves the paper from the first stage to "In progress".
+  if (status === 'submitted') advanceIfAllDone(p);
+  else {
+    const stages = q.all('SELECT * FROM stages WHERE campaign_id = ? ORDER BY position', req.campaign.id);
+    if (stages.findIndex(s => s.id === p.stage_id) === 0 && stages[1] && /progress/i.test(stages[1].name)) q.run('UPDATE papers SET stage_id = ?, position = ? WHERE id = ?', stages[1].id, nextPos(stages[1].id), p.id);
   }
   const ann = q.get('SELECT * FROM annotations WHERE paper_id = ? AND user_id = ?', p.id, req.user.id);
   res.json({ annotation: { ...ann, values: JSON.parse(ann.values_json) }, paper: decorate(q.get('SELECT * FROM papers WHERE id = ?', p.id), req.user.id) });

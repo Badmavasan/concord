@@ -12,6 +12,7 @@ export default function PapersTab({ campaign, members, owner, fields }) {
   const [modal, setModal] = useState(null);
   const [selected, setSelected] = useState(new Set());
   const [filter, setFilter] = useState('all');
+  const [assignErr, setAssignErr] = useState('');
   const [drop, setDrop] = useState(null); // null | 'over' | { busy } | { report }
   const dragDepth = useRef(0);
   const navigate = useNavigate();
@@ -25,7 +26,8 @@ export default function PapersTab({ campaign, members, owner, fields }) {
   const shown = papers.filter(p => filter === 'all' || (filter === 'mine' && p.assigned_to_me) || (filter === 'nopdf' && !p.has_pdf) || (filter === 'unassigned' && !p.assignees.length));
   const toggle = id => setSelected(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const remove = async p => { if (!confirm(`Delete "${p.title}" and every annotation on it?`)) return; await api(`${base}/${p.id}`, { method: 'DELETE' }); load(); };
-  const filters = [['all', 'All'], ['mine', 'Mine'], ...(owner ? [['unassigned', 'Unassigned'], ['nopdf', 'Missing PDF']] : [])];
+  const assignMe = async (p, method = 'POST') => { setAssignErr(''); try { const d = await api(`${base}/${p.id}/assign-me`, { method }); setPapers(ps => ps.map(x => x.id === p.id ? d.paper : x)); } catch (e) { setAssignErr(e.message); } };
+  const filters = [['all', 'All'], ['mine', 'Mine'], ['unassigned', 'Unassigned'], ...(owner ? [['nopdf', 'Missing PDF']] : [])];
 
   // Drag-and-drop: .bib files are imported, PDFs are attached to the paper whose citation key or title matches the filename.
   const onDragEnter = e => { if (!owner) return; e.preventDefault(); if (++dragDepth.current === 1) setDrop('over'); };
@@ -51,6 +53,7 @@ export default function PapersTab({ campaign, members, owner, fields }) {
         {owner && <div className="row"><button className="btn sm" onClick={() => setModal('bib')}>Import BibTeX</button><button className="btn primary sm" onClick={() => setModal('manual')}>Add paper</button></div>}
       </div>
       {drop?.busy && <div className="note">Importing…</div>}
+      {assignErr && <div className="note red">{assignErr}</div>}
       {drop?.report && (
         <div className={'note' + (drop.report.errors.length ? ' red' : '')}>
           <div className="row spread"><strong>Drop result</strong><button className="btn quiet sm" onClick={() => setDrop(null)}>Dismiss</button></div>
@@ -84,7 +87,9 @@ export default function PapersTab({ campaign, members, owner, fields }) {
                 {!p.has_pdf && <div style={{ marginTop: 6 }}>{owner ? <button className="btn sm danger" onClick={() => setModal({ pdf: p })}>Upload the PDF</button> : <span className="tag danger">PDF missing</span>}</div>}
                 {p.has_pdf && owner && <div className="muted small" style={{ marginTop: 4 }}>{p.pdf_name}</div>}
               </td>
-              <td><span className="row"><Assignees paper={p} />{owner && <button className="btn quiet sm" onClick={() => setModal({ assign: p })}>{p.assignees.length ? 'Change' : 'Assign'}</button>}</span></td>
+              <td><span className="row"><Assignees paper={p} />{owner ? <button className="btn quiet sm" onClick={() => setModal({ assign: p })}>{p.assignees.length ? 'Change' : 'Assign'}</button>
+                : !p.assigned_to_me ? <button className="btn quiet sm" onClick={() => assignMe(p)} title="Add yourself as an annotator of this paper">Assign me</button>
+                : p.can_unassign_me && <button className="btn quiet sm" onClick={() => assignMe(p, 'DELETE')} title="Possible until you start annotating">Unassign me</button>}</span></td>
               <td>
                 {p.assignees.length > 0 && <div><span className={'tag ' + (p.submitted_count === p.assignees.length ? 'ok' : p.submitted_count ? 'warn' : '')}>{p.submitted_count} of {p.assignees.length} submitted</span></div>}
                 {p.assigned_to_me && <div style={{ marginTop: 4 }}><span className={'tag ' + (p.my_status === 'submitted' ? 'ok' : 'mark')}>{p.my_status === 'submitted' ? 'You submitted' : p.my_status === 'draft' ? 'Your draft' : 'Waiting for you'}</span></div>}

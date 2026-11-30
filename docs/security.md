@@ -35,6 +35,7 @@ Concord is meant to be exposed on the internet by a small research group behind 
 - Every campaign route checks membership; owner-only routes (criteria, papers, stages, assignments, invitations, transfer, settings) check ownership.
 - Results, the export and colleagues' answers on a paper are limited for annotators to the papers they have marked as done themselves.
 - Annotation is only possible for assigned members (and the owner), and only once the paper has a PDF.
+- A member can assign or unassign only themselves (`assign-me` takes the user from the session and ignores the body); unassigning is refused once they have started annotating. Assigning or removing anyone else is owner-only.
 - Ownership transfer requires the current owner and a target who is already a member.
 
 ## Deployment
